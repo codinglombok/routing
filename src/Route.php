@@ -40,6 +40,13 @@ final class Route
     /** @var array<string, 'int'|'string'> param name => declared type */
     private array $paramTypes = [];
 
+    /**
+     * Finding LK-D06 — declared "intentionally public" flag. Mutating (not
+     * readonly) on purpose: it is set once, in the same fluent chain that
+     * builds the route, before the table is ever matched.
+     */
+    private bool $isPublic = false;
+
     private const TYPE_PATTERNS = [
         'int' => '\d+',
         'string' => '[^/]+',
@@ -56,6 +63,31 @@ final class Route
         public readonly array $middleware = [],
         public readonly ?string $name = null,
     ) {
+    }
+
+    /**
+     * Finding LK-D06 — declare a route as INTENTIONALLY missing auth/CSRF
+     * guard coverage (a public webhook, a login route the middleware stack
+     * legitimately skips), right at the route declaration:
+     *
+     *   $router->post('/hooks/github', [WebhookController::class, 'receive'])
+     *       ->public(true);
+     *
+     * The declaration lives in routes.php where the route lives — greppable,
+     * reviewable in the same diff as the route itself — instead of in an
+     * `audit:security --public=POST:/hooks/github` CLI argument. The CLI
+     * flag still works (one-off overrides); audit:security reads BOTH.
+     */
+    public function public(bool $public = true): self
+    {
+        $this->isPublic = $public;
+
+        return $this;
+    }
+
+    public function isPublic(): bool
+    {
+        return $this->isPublic;
     }
 
     /**
