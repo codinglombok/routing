@@ -47,6 +47,12 @@ final class Route
      */
     private bool $isPublic = false;
 
+    /**
+     * Finding LK-D09 — declared CSRF-exempt flag, same discipline as
+     * isPublic(): set once in the fluent chain, read by audit:security.
+     */
+    private bool $isCsrfExempt = false;
+
     private const TYPE_PATTERNS = [
         'int' => '\d+',
         'string' => '[^/]+',
@@ -88,6 +94,40 @@ final class Route
     public function isPublic(): bool
     {
         return $this->isPublic;
+    }
+
+    /**
+     * Finding LK-D09 — declare a mutating route as INTENTIONALLY outside
+     * CSRF protection, right at the route declaration:
+     *
+     *   $router->post('/api/v1/auth/login', [AuthController::class, 'login'])
+     *       ->csrfExempt(true);
+     *
+     * WHY THIS EXISTS. CSRF middleware defends the browser's AMBIENT
+     * credential — the session cookie that a hostile page can make the user's
+     * browser send silently. A token-API route (Authorization: Bearer) has no
+     * ambient credential to abuse: the attack class is absent, so requiring a
+     * CSRF token there is not security, it is an unusable API. But the
+     * ABSENCE of the middleware is indistinguishable from a FORGOT to add it
+     * — exactly the shape audit:security exists to catch. The exemption makes
+     * the deliberate case greppable (and reviewable in the same diff as the
+     * route), while the accidental case keeps failing the audit.
+     *
+     * The rule this keeps: the only acceptable reason to write
+     * `->csrfExempt(true)` is "this route authenticates by a non-ambient
+     * credential". If the route ever starts reading the session cookie, the
+     * exemption must go — the audit warning returning is the reminder.
+     */
+    public function csrfExempt(bool $exempt = true): self
+    {
+        $this->isCsrfExempt = $exempt;
+
+        return $this;
+    }
+
+    public function isCsrfExempt(): bool
+    {
+        return $this->isCsrfExempt;
     }
 
     /**
