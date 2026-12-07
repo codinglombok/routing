@@ -193,6 +193,105 @@ final class Kernel
         [$controllerClass, $method] = $route->handler;
         $controller = $this->container->get($controllerClass);
 
+        // Finding LK-D14 — the invocation contract is enforced HERE, with the
+        // fix spelled out, before the call can die as a raw PHP
+        // ArgumentCountError ("Too few arguments … 1 passed, exactly 2
+        // expected") that names neither the contract nor the remedy. ERP
+        // Fase 7 lost real time to exactly that message: the unit tests were
+        // green (they call the handler directly) and only HTTP surfaced it.
+        $this->assertInvocationContract($controller, $method, $route);
+
         return $controller->{$method}($request);
+    }
+
+    /**
+     * Controllers are ALWAYS invoked with exactly one argument — the Request.
+     * Route placeholders reach the controller via `$request->attribute('<name>')`
+     * (`POST /imports/{template}` → `attribute('template')`; `{id:int}` →
+     * `attribute('id')`, already cast to int). A controller written against
+     * other frameworks' convention — `store(Request $request, string
+     * $template)` — can never receive its second argument, so instead of the
+     * native fatal we fail with the contract and the exact attribute call.
+     *
+     * Reflection per dispatch is fine: ReflectionMethod's internal parse is
+     * cheap, and the failure path is one that used to be a 500 anyway.
+     */
+    private function assertInvocationContract(object $controller, string $method, Route $route): void
+    {
+        try {
+            $ref = new \ReflectionMethod($controller, $method);
+        } catch (\ReflectionException) {
+            return; // method truly missing: keep the native "undefined method" Error verbatim
+        }
+
+        $broken = [];
+        foreach ($ref->getParameters() as $index => $param) {
+            // Variadic and defaulted parameters are satisfied by the
+            // single-argument invocation — only REQUIRED parameters beyond a
+            // Request-typed first parameter can never be filled.
+            if ($param->isVariadic() || $param->isDefaultValueAvailable()) {
+                continue;
+            }
+            if ($index === 0 && $this->acceptsRequest($param)) {
+                continue; // the contract itself
+            }
+            $broken[] = $param;
+        }
+
+        if ($broken === []) {
+            return;
+        }
+
+        $hints = [];
+        foreach ($broken as $param) {
+            $hints[] = "\${$param->getName()} → \$request->attribute('{$param->getName()}')";
+        }
+
+        throw new RuntimeException(sprintf(
+            '%s::%s() declares required argument(s) beyond the Request (%s), but controllers are invoked with $request ONLY.'
+            . ' Route parameters are read from the request: %s (route %s %s — its placeholders are the attribute keys).'
+            . ' See docs/HOW-TO.md §3c "Controller & route params".',
+            $controller::class,
+            $method,
+            implode(', ', array_map(static fn ($p) => '$' . $p->getName(), $broken)),
+            implode(', ', $hints),
+            $route->method,
+            $route->path,
+        ));
+    }
+
+    /**
+     * True when the parameter type can receive a Request: no type, `mixed`,
+     * Request itself, a subclass, or a union containing any of those. A
+     * builtin like `string` cannot — that signature is flagged like any
+     * other required-beyond-Request parameter.
+     */
+    private function acceptsRequest(\ReflectionParameter $param): bool
+    {
+        $type = $param->getType();
+
+        if ($type === null) {
+            return true;
+        }
+
+        $isRequestish = static fn (\ReflectionNamedType $t): bool =>
+            !$t->isBuiltin()
+            && ($t->getName() === Request::class || is_subclass_of($t->getName(), Request::class));
+
+        if ($type instanceof \ReflectionUnionType) {
+            foreach ($type->getTypes() as $t) {
+                if ($t instanceof \ReflectionNamedType
+                    && ($t->getName() === 'mixed' || $isRequestish($t))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        if (!$type instanceof \ReflectionNamedType) {
+            return true; // intersection/other exotic types: don't block, let the call speak
+        }
+
+        return $type->getName() === 'mixed' || $isRequestish($type);
     }
 }
