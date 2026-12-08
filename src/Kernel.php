@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LombokClarion\Routing;
 
 use LombokClarion\Container\ContainerInterface;
+use LombokClarion\Container\ContainerLocator;
 use LombokClarion\Http\Errors\ErrorHandler;
 use LombokClarion\Http\Middleware;
 use LombokClarion\Http\Request;
@@ -49,6 +50,15 @@ final class Kernel
 
     public function handle(Request $request): Response
     {
+        // Finding LK-D03 — install THIS request's container for lazy
+        // middleware. LazyMiddleware is built at routes.php build time (boot)
+        // carrying only scalars; at handle() time it resolves its class and
+        // class-typed parameters from here, so per-request state (a fresh
+        // AuthManager bound to THIS request's RequestContext) is what actually
+        // runs — never the boot-time instance a naive capture would freeze
+        // forever under Swoole.
+        ContainerLocator::set($this->container);
+
         // One RequestContext per request, bound before any middleware runs, so
         // that everything downstream — Authenticate binding the user, the tenant
         // resolver, the i18n locale — reads and writes the SAME object. Without

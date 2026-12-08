@@ -40,6 +40,19 @@ final class Route
     /** @var array<string, 'int'|'string'> param name => declared type */
     private array $paramTypes = [];
 
+    /**
+     * Finding LK-D06 — declared "intentionally public" flag. Mutating (not
+     * readonly) on purpose: it is set once, in the same fluent chain that
+     * builds the route, before the table is ever matched.
+     */
+    private bool $isPublic = false;
+
+    /**
+     * Finding LK-D09 — declared CSRF-exempt flag, same discipline as
+     * isPublic(): set once in the fluent chain, read by audit:security.
+     */
+    private bool $isCsrfExempt = false;
+
     private const TYPE_PATTERNS = [
         'int' => '\d+',
         'string' => '[^/]+',
@@ -56,6 +69,65 @@ final class Route
         public readonly array $middleware = [],
         public readonly ?string $name = null,
     ) {
+    }
+
+    /**
+     * Finding LK-D06 — declare a route as INTENTIONALLY missing auth/CSRF
+     * guard coverage (a public webhook, a login route the middleware stack
+     * legitimately skips), right at the route declaration:
+     *
+     *   $router->post('/hooks/github', [WebhookController::class, 'receive'])
+     *       ->public(true);
+     *
+     * The declaration lives in routes.php where the route lives — greppable,
+     * reviewable in the same diff as the route itself — instead of in an
+     * `audit:security --public=POST:/hooks/github` CLI argument. The CLI
+     * flag still works (one-off overrides); audit:security reads BOTH.
+     */
+    public function public(bool $public = true): self
+    {
+        $this->isPublic = $public;
+
+        return $this;
+    }
+
+    public function isPublic(): bool
+    {
+        return $this->isPublic;
+    }
+
+    /**
+     * Finding LK-D09 — declare a mutating route as INTENTIONALLY outside
+     * CSRF protection, right at the route declaration:
+     *
+     *   $router->post('/api/v1/auth/login', [AuthController::class, 'login'])
+     *       ->csrfExempt(true);
+     *
+     * WHY THIS EXISTS. CSRF middleware defends the browser's AMBIENT
+     * credential — the session cookie that a hostile page can make the user's
+     * browser send silently. A token-API route (Authorization: Bearer) has no
+     * ambient credential to abuse: the attack class is absent, so requiring a
+     * CSRF token there is not security, it is an unusable API. But the
+     * ABSENCE of the middleware is indistinguishable from a FORGOT to add it
+     * — exactly the shape audit:security exists to catch. The exemption makes
+     * the deliberate case greppable (and reviewable in the same diff as the
+     * route), while the accidental case keeps failing the audit.
+     *
+     * The rule this keeps: the only acceptable reason to write
+     * `->csrfExempt(true)` is "this route authenticates by a non-ambient
+     * credential". If the route ever starts reading the session cookie, the
+     * exemption must go — the audit warning returning is the reminder.
+     */
+    public function csrfExempt(bool $exempt = true): self
+    {
+        $this->isCsrfExempt = $exempt;
+
+        return $this;
+    }
+
+    public function isCsrfExempt(): bool
+    {
+        return $this->isCsrfExempt;
     }
 
     /**

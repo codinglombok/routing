@@ -27,60 +27,66 @@ final class Router
      *        `RateLimit::perMinute(...)`) are used as-is — the same contract
      *        Kernel::buildPipeline() enforces at runtime.
      */
-    public function get(string $path, array $handler, array $middleware = [], ?string $name = null): void
+    public function get(string $path, array $handler, array $middleware = [], ?string $name = null): Route
     {
-        $this->addRoute('GET', $path, $handler, $middleware, $name);
+        return $this->addRoute('GET', $path, $handler, $middleware, $name);
     }
 
     /**
      * @param array{0: class-string, 1: string} $handler
      * @param list<class-string|\LombokClarion\Http\Middleware> $middleware
      */
-    public function post(string $path, array $handler, array $middleware = [], ?string $name = null): void
+    public function post(string $path, array $handler, array $middleware = [], ?string $name = null): Route
     {
-        $this->addRoute('POST', $path, $handler, $middleware, $name);
+        return $this->addRoute('POST', $path, $handler, $middleware, $name);
     }
 
     /**
      * @param array{0: class-string, 1: string} $handler
      * @param list<class-string|\LombokClarion\Http\Middleware> $middleware
      */
-    public function put(string $path, array $handler, array $middleware = [], ?string $name = null): void
+    public function put(string $path, array $handler, array $middleware = [], ?string $name = null): Route
     {
-        $this->addRoute('PUT', $path, $handler, $middleware, $name);
+        return $this->addRoute('PUT', $path, $handler, $middleware, $name);
     }
 
     /**
      * @param array{0: class-string, 1: string} $handler
      * @param list<class-string|\LombokClarion\Http\Middleware> $middleware
      */
-    public function patch(string $path, array $handler, array $middleware = [], ?string $name = null): void
+    public function patch(string $path, array $handler, array $middleware = [], ?string $name = null): Route
     {
-        $this->addRoute('PATCH', $path, $handler, $middleware, $name);
+        return $this->addRoute('PATCH', $path, $handler, $middleware, $name);
     }
 
     /**
      * @param array{0: class-string, 1: string} $handler
      * @param list<class-string|\LombokClarion\Http\Middleware> $middleware
      */
-    public function delete(string $path, array $handler, array $middleware = [], ?string $name = null): void
+    public function delete(string $path, array $handler, array $middleware = [], ?string $name = null): Route
     {
-        $this->addRoute('DELETE', $path, $handler, $middleware, $name);
+        return $this->addRoute('DELETE', $path, $handler, $middleware, $name);
     }
 
     /**
      * @param array{0: class-string, 1: string} $handler
      * @param list<class-string|\LombokClarion\Http\Middleware> $middleware
      */
-    public function addRoute(string $method, string $path, array $handler, array $middleware = [], ?string $name = null): void
+    public function addRoute(string $method, string $path, array $handler, array $middleware = [], ?string $name = null): Route
     {
-        $this->routes[] = new Route(
+        // Returns the Route so LK-D06's fluent ->public(true) chains onto the
+        // registration call itself: the declaration and its audit metadata sit
+        // on one line, in the one file that owns the route table.
+        $route = new Route(
             strtoupper($method),
             $this->groupPrefix . $path,
             $handler,
             [...$this->groupMiddleware, ...$middleware],
             $name
         );
+        $this->routes[] = $route;
+
+        return $route;
     }
 
     /**
